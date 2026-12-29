@@ -1,0 +1,6 @@
+{
+  "name": "Kopnus Scan",
+  "description": "Aplikasi smart scan dokumen dengan deteksi tepi kertas otomatis, peningkatan hasil scan terang dan rapi, serta ekspor PDF ukuran kecil berkualitas tinggi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
