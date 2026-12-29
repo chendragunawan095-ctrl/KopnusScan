@@ -71,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -89,6 +90,10 @@ import com.example.scanner.PdfQuality
 import com.example.scanner.ScanFilter
 import com.example.scanner.SmartPdfGenerator
 import com.example.ui.DraftSessionState
+import com.example.ui.theme.BrandHeroBottom
+import com.example.ui.theme.BrandHeroTop
+import com.example.ui.theme.BrandOrangeAccent
+import com.example.ui.theme.BrandOrangeGlow
 import com.example.ui.theme.OrangeVibrant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,6 +104,7 @@ import java.io.File
 fun EnhanceStudioScreen(
     draft: DraftSessionState,
     activeFolderName: String,
+    initialDocType: String = "karip",
     existingFolders: List<String>,
     defaultPaperSize: PaperSize,
     defaultQuality: PdfQuality,
@@ -188,108 +194,161 @@ fun EnhanceStudioScreen(
             .fillMaxSize()
             .background(Color(0xFF07111F)),
     ) {
-        // Top Header
-        Row(
+        // Corporate Navy Header with Orange Accent Hairline
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(BrandHeroTop, BrandHeroBottom),
+                    ),
+                ),
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("enhance_back_button"),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                    tint = Color.White,
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.enhance_screen_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                )
-                if (draft.pages.isNotEmpty()) {
-                    Text(
-                        text = "Halaman ${draft.activePageIndex + 1} dari ${draft.pages.size}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.7f),
-                    )
-                }
-            }
-            IconButton(
-                onClick = onEditCrop,
-                modifier = Modifier.testTag("enhance_crop_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Crop,
-                    contentDescription = stringResource(R.string.action_edit_crop),
-                    tint = Color.White,
-                )
-            }
-            IconButton(
-                onClick = onRotatePage,
-                modifier = Modifier.testTag("enhance_rotate_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.RotateRight,
-                    contentDescription = stringResource(R.string.action_rotate),
-                    tint = Color.White,
-                )
-            }
-            if (draft.pages.size > 1) {
                 IconButton(
-                    onClick = { onDeletePage(draft.activePageIndex) },
-                    modifier = Modifier.testTag("enhance_delete_page_button"),
+                    onClick = onBack,
+                    modifier = Modifier.testTag("enhance_back_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Hapus halaman",
-                        tint = Color(0xFFFCA5A5),
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
+                        tint = Color.White,
                     )
                 }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.enhance_screen_title),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
+                    if (draft.pages.isNotEmpty()) {
+                        Text(
+                            text = "Halaman ${draft.activePageIndex + 1} dari ${draft.pages.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onEditCrop,
+                    modifier = Modifier.testTag("enhance_crop_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Crop,
+                        contentDescription = stringResource(R.string.action_edit_crop),
+                        tint = BrandOrangeGlow,
+                    )
+                }
+                IconButton(
+                    onClick = onRotatePage,
+                    modifier = Modifier.testTag("enhance_rotate_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.RotateRight,
+                        contentDescription = stringResource(R.string.action_rotate),
+                        tint = Color.White,
+                    )
+                }
+                if (draft.pages.size > 1) {
+                    IconButton(
+                        onClick = { onDeletePage(draft.activePageIndex) },
+                        modifier = Modifier.testTag("enhance_delete_page_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = "Hapus halaman",
+                            tint = Color(0xFFFCA5A5),
+                        )
+                    }
+                }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(BrandOrangeAccent, BrandOrangeGlow),
+                        ),
+                    ),
+            )
         }
 
-        // Document Preview Stage
-        Box(
+        // Document Preview Stage with prominent Manual Crop Pill
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val preview = enhancedBitmap
-            if (preview != null) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.White,
-                    shadowElevation = 8.dp,
-                ) {
-                    Image(
-                        bitmap = remember(preview) { preview.asImageBitmap() },
-                        contentDescription = "Pratinjau hasil scan",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.padding(2.dp),
-                    )
-                }
-            }
-            if (isRendering || preview == null) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.55f),
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.5.dp,
-                            color = OrangeVibrant,
-                            modifier = Modifier.size(24.dp),
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                val preview = enhancedBitmap
+                if (preview != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White,
+                        shadowElevation = 8.dp,
+                    ) {
+                        Image(
+                            bitmap = remember(preview) { preview.asImageBitmap() },
+                            contentDescription = "Pratinjau hasil scan",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.padding(2.dp),
                         )
                     }
+                }
+                if (isRendering || preview == null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.55f),
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.5.dp,
+                                color = OrangeVibrant,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                onClick = onEditCrop,
+                shape = RoundedCornerShape(16.dp),
+                color = BrandHeroBottom.copy(alpha = 0.9f),
+                border = BorderStroke(1.dp, BrandOrangeGlow.copy(alpha = 0.7f)),
+                modifier = Modifier.testTag("enhance_crop_manual_pill"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Crop,
+                        contentDescription = null,
+                        tint = BrandOrangeGlow,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Crop Sudut Manual",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
                 }
             }
         }
@@ -606,6 +665,7 @@ fun EnhanceStudioScreen(
         ExportPdfBottomSheet(
             pages = draft.pages,
             initialFolderName = activeFolderName,
+            initialDocType = initialDocType,
             existingFolders = existingFolders,
             initialPaperSize = defaultPaperSize,
             initialQuality = defaultQuality,
@@ -625,6 +685,7 @@ fun EnhanceStudioScreen(
 private fun ExportPdfBottomSheet(
     pages: List<DraftPage>,
     initialFolderName: String,
+    initialDocType: String = "karip",
     existingFolders: List<String>,
     initialPaperSize: PaperSize,
     initialQuality: PdfQuality,
@@ -640,10 +701,13 @@ private fun ExportPdfBottomSheet(
         saveToDownloads: Boolean,
     ) -> Unit,
 ) {
-    var personName by remember { mutableStateOf(initialFolderName) }
-    var docType by remember { mutableStateOf("karip") }
+    val cleanInitialType = initialDocType.trim().lowercase().ifEmpty { "karip" }
+    var personName by remember(initialFolderName) { mutableStateOf(initialFolderName) }
+    var docType by remember(cleanInitialType) { mutableStateOf(cleanInitialType) }
     var manualOverride by remember { mutableStateOf(false) }
-    var manualTitle by remember { mutableStateOf(DocNaming.composeDocumentTitle(initialFolderName, "karip")) }
+    var manualTitle by remember(initialFolderName, cleanInitialType) {
+        mutableStateOf(DocNaming.composeDocumentTitle(initialFolderName, cleanInitialType))
+    }
     var saveToDownloads by remember { mutableStateOf(initialAutoSaveDownloads) }
 
     val composedTitle = if (manualOverride) {

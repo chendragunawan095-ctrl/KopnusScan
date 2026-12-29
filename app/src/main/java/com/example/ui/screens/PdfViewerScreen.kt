@@ -34,7 +34,9 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -85,6 +87,7 @@ fun PdfViewerScreen(
     document: ScannedDocument?,
     onShare: (ScannedDocument) -> Unit,
     onSendWhatsAppAdmin: (ScannedDocument) -> Unit,
+    onEditPages: (ScannedDocument) -> Unit,
     onDownload: (ScannedDocument) -> Unit,
     onRename: (ScannedDocument, String) -> Unit,
     onDelete: (ScannedDocument) -> Unit,
@@ -102,7 +105,7 @@ fun PdfViewerScreen(
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(document?.pdfPath) {
+    LaunchedEffect(document?.pdfPath, document?.pdfSizeBytes, document?.pageCount, document?.thumbnailPath) {
         val path = document?.pdfPath ?: return@LaunchedEffect
         isLoading = true
         loadError = null
@@ -340,6 +343,32 @@ fun PdfViewerScreen(
                                                     color = MaterialTheme.colorScheme.primary,
                                                 )
                                             }
+                                            Spacer(Modifier.height(5.dp))
+                                            if (doc.sentToWaAt > 0L) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DoneAll,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF1F8E5A),
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                    val countSuffix = if (doc.sentCount > 1) " (×${doc.sentCount})" else ""
+                                                    Text(
+                                                        text = "Terkirim WA Admin • ${FormatUtils.formatDateId(doc.sentToWaAt)}$countSuffix",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = Color(0xFF1F8E5A),
+                                                    )
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = "Status WA Admin: Belum dikirim",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.secondary,
+                                                )
+                                            }
                                         }
                                         Spacer(Modifier.width(8.dp))
                                         Text(
@@ -367,15 +396,24 @@ fun PdfViewerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     ViewerActionItem(
                         icon = Icons.AutoMirrored.Rounded.Send,
-                        label = "WA Admin",
+                        label = "WA",
                         tint = MaterialTheme.colorScheme.secondary,
                         onClick = { onSendWhatsAppAdmin(doc) },
                         tag = "viewer_wa_admin_button",
+                        modifier = Modifier.weight(1f),
+                    )
+                    ViewerActionItem(
+                        icon = Icons.Rounded.Layers,
+                        label = "Halaman",
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { onEditPages(doc) },
+                        tag = "viewer_edit_pages_button",
+                        modifier = Modifier.weight(1f),
                     )
                     ViewerActionItem(
                         icon = Icons.Rounded.Share,
@@ -383,6 +421,7 @@ fun PdfViewerScreen(
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = { onShare(doc) },
                         tag = "viewer_share_button",
+                        modifier = Modifier.weight(1f),
                     )
                     ViewerActionItem(
                         icon = Icons.Rounded.Download,
@@ -390,6 +429,7 @@ fun PdfViewerScreen(
                         tint = MaterialTheme.colorScheme.onSurface,
                         onClick = { onDownload(doc) },
                         tag = "viewer_download_button",
+                        modifier = Modifier.weight(1f),
                     )
                     ViewerActionItem(
                         icon = Icons.Outlined.DriveFileRenameOutline,
@@ -397,6 +437,7 @@ fun PdfViewerScreen(
                         tint = MaterialTheme.colorScheme.onSurface,
                         onClick = { showRename = true },
                         tag = "viewer_rename_button",
+                        modifier = Modifier.weight(1f),
                     )
                     ViewerActionItem(
                         icon = Icons.Outlined.Delete,
@@ -404,6 +445,7 @@ fun PdfViewerScreen(
                         tint = MaterialTheme.colorScheme.error,
                         onClick = { showDelete = true },
                         tag = "viewer_delete_button",
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -453,29 +495,31 @@ private fun ViewerActionItem(
     tint: Color,
     onClick: () -> Unit,
     tag: String,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
         color = Color.Transparent,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.testTag(tag),
+        modifier = modifier.testTag(tag),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(21.dp),
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = tint,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ScannedDocument::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class KopnusDatabase : RoomDatabase() {
@@ -27,6 +27,13 @@ abstract class KopnusDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scanned_documents ADD COLUMN sentToWaAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE scanned_documents ADD COLUMN sentCount INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): KopnusDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -34,7 +41,7 @@ abstract class KopnusDatabase : RoomDatabase() {
                     KopnusDatabase::class.java,
                     "kopnus_scan.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

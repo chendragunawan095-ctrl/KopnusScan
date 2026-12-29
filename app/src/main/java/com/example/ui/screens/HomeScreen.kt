@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import com.example.ui.ChecklistDocItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -105,6 +107,8 @@ fun HomeScreen(
     onSetActiveFolder: (String) -> Unit,
     onSendToWhatsAppAdmin: (List<ScannedDocument>, String) -> Unit,
     onStartScan: () -> Unit,
+    onOpenIdCardMerge: () -> Unit,
+    onChecklistItemClick: (ChecklistDocItem) -> Unit,
     onImportGallery: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDocument: (ScannedDocument) -> Unit,
@@ -226,6 +230,7 @@ fun HomeScreen(
                             documentsCount = uiState.documents.size,
                             onOpenFolderDialog = { showFolderDialog = true },
                             onStartScan = onStartScan,
+                            onOpenIdCardMerge = onOpenIdCardMerge,
                             onQuickSendWhatsApp = {
                                 val label = uiState.selectedFolderFilter ?: uiState.activeFolderName
                                 onSendToWhatsAppAdmin(uiState.documents, label)
@@ -236,6 +241,16 @@ fun HomeScreen(
                             },
                             modifier = Modifier.offset(y = (-22).dp),
                         )
+                        if (uiState.checklistFolderName.isNotBlank() && uiState.checklistItems.isNotEmpty()) {
+                            FolderChecklistCard(
+                                folderName = uiState.checklistFolderName,
+                                items = uiState.checklistItems,
+                                onItemClick = onChecklistItemClick,
+                                modifier = Modifier
+                                    .offset(y = (-14).dp)
+                                    .padding(bottom = 2.dp),
+                            )
+                        }
                     } else {
                         Spacer(Modifier.height(12.dp))
                     }
@@ -382,6 +397,23 @@ fun HomeScreen(
                                         color = MaterialTheme.colorScheme.onBackground,
                                         modifier = Modifier.padding(end = 4.dp),
                                     )
+                                    if (uiState.unsentCount > 0) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier.padding(end = 2.dp),
+                                        ) {
+                                            Text(
+                                                text = "Belum kirim (${uiState.unsentCount})",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp,
+                                                ),
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
                                     SortOption.entries.forEach { option ->
                                         val selected = option == uiState.sortOption
                                         FilterChip(
@@ -771,20 +803,52 @@ private fun DocumentGridCard(
                     }
                 }
 
-                // Page count badge
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xCC071B36),
+                // Page count badge + Sent indicator
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "${doc.pageCount} hal",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xCC071B36),
+                    ) {
+                        Text(
+                            text = "${doc.pageCount} hal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (doc.sentToWaAt > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xE61F8E5A),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DoneAll,
+                                    contentDescription = "Sudah terkirim ke WA Admin",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Text(
+                                    text = "Terkirim",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                    ),
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
                 }
                 if (savings > 0) {
                     Surface(
@@ -1021,6 +1085,33 @@ private fun DocumentListRow(
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.tertiary,
                             )
+                        }
+                        if (doc.sentToWaAt > 0L) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFF1F8E5A).copy(alpha = 0.14f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DoneAll,
+                                        contentDescription = "Terkirim WA Admin",
+                                        tint = Color(0xFF1F8E5A),
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Text(
+                                        text = "Terkirim",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                        ),
+                                        color = Color(0xFF1F8E5A),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -3,14 +3,20 @@ package com.example.data
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.example.scanner.DocNaming
+import com.example.scanner.DocumentQuad
 import com.example.scanner.DraftPage
 import com.example.scanner.PaperSize
 import com.example.scanner.PdfQuality
+import com.example.scanner.ScanFilter
 import com.example.scanner.SmartPdfGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +25,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+import kotlin.math.roundToInt
 
 class ScanRepository(
     private val context: Context,
@@ -135,6 +142,196 @@ class ScanRepository(
         dao.deleteById(doc.id)
         runCatching { File(doc.pdfPath).delete() }
         runCatching { File(doc.thumbnailPath).delete() }
+    }
+
+    suspend fun markDocumentsSentToWa(ids: List<String>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        dao.markSentToWa(ids, System.currentTimeMillis())
+    }
+
+    suspend fun saveMergedIdCardPdf(
+        frontFile: File?,
+        backFile: File?,
+        folderName: String,
+        cardType: String,
+        filter: ScanFilter,
+        quality: PdfQuality,
+        saveCopyToDownloads: Boolean = true,
+    ): ScannedDocument = withContext(Dispatchers.IO) {
+        val docId = UUID.randomUUID().toString()
+        val cleanFolder = folderName.trim()
+        val cleanType = cardType.trim().lowercase().ifEmpty { "ktp" }
+        val safeTitle = DocNaming.composeDocumentTitle(cleanFolder, cleanType)
+        val slugTitle = DocNaming.sanitizeSlug(safeTitle).ifEmpty { docId.take(8) }
+        val internalFolder = if (cleanFolder.isNotEmpty()) {
+            File(scansDir, DocNaming.sanitizeFolderName(cleanFolder)).apply { mkdirs() }
+        } else {
+            scansDir
+        }
+        val pdfFile = File(internalFolder, "${slugTitle}_${docId.take(6)}.pdf")
+        val thumbFile = File(scansDir, "${docId}_thumb.jpg")
+
+        val generated = SmartPdfGenerator.generateMergedIdCardPdf(
+            frontFile = frontFile,
+            backFile = backFile,
+            filter = filter,
+            quality = quality,
+            outputPdfFile = pdfFile,
+            thumbnailOutFile = thumbFile,
+        )
+
+        var exportedDevicePath = ""
+        if (saveCopyToDownloads) {
+            exportedDevicePath = exportPdfToDownloadsFolder(
+                srcFile = pdfFile,
+                folderName = cleanFolder,
+                fileBaseName = slugTitle,
+            ).getOrDefault("")
+        }
+
+        val doc = ScannedDocument(
+            id = docId,
+            title = safeTitle,
+            pdfPath = pdfFile.absolutePath,
+            thumbnailPath = thumbFile.absolutePath,
+            pageCount = generated.pageCount,
+            pdfSizeBytes = generated.pdfSizeBytes,
+            rawSizeBytes = generated.rawTotalBytes,
+            paperSizeId = PaperSize.A4.id,
+            qualityId = quality.id,
+            filterId = filter.id,
+            createdAt = System.currentTimeMillis(),
+            folderName = cleanFolder,
+            docType = cleanType,
+            devicePath = exportedDevicePath,
+        )
+        dao.upsert(doc)
+
+        // Clean up temporary card captures inside draftsDir
+        listOfNotNull(frontFile, backFile).forEach { f ->
+            runCatching {
+                if (f.exists() && f.absolutePath.startsWith(draftsDir.absolutePath)) {
+                    f.delete()
+                }
+            }
+        }
+        doc
+    }
+
+    /**
+     * Renders every page of an existing PDF into temporary draft JPGs inside [draftsDir]
+     * so the user can reorder, rotate, delete, or append new pages before regenerating the PDF.
+     */
+    suspend fun extractPdfPagesToDrafts(doc: ScannedDocument): List<DraftPage> = withContext(Dispatchers.IO) {
+        val pdfFile = File(doc.pdfPath)
+        if (!pdfFile.exists()) error("File PDF tidak ditemukan.")
+        val result = mutableListOf<DraftPage>()
+        val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        pfd.use { descriptor ->
+            PdfRenderer(descriptor).use { renderer ->
+                for (i in 0 until renderer.pageCount) {
+                    renderer.openPage(i).use { page ->
+                        val targetW = 1650
+                        val ratio = targetW.toFloat() / page.width.toFloat().coerceAtLeast(1f)
+                        val targetH = (page.height * ratio).roundToInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(AndroidColor.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+                        val outFile = createDraftCaptureFile()
+                        FileOutputStream(outFile).use { fos ->
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+                        }
+                        bmp.recycle()
+
+                        result.add(
+                            DraftPage(
+                                id = UUID.randomUUID().toString(),
+                                originalPath = outFile.absolutePath,
+                                quad = DocumentQuad.fullFrame(inset = 0f),
+                                rotationDegrees = 0,
+                                filter = ScanFilter.ORIGINAL,
+                                brightness = 0f,
+                                contrast = 1.0f,
+                                rawSizeBytes = outFile.length(),
+                                hasAutoDetectedQuad = false,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /**
+     * Regenerates an existing PDF from the edited draft pages, preserving its metadata
+     * (id, title, folder, docType, createdAt, WA sent history).
+     */
+    suspend fun replaceDocumentPages(
+        doc: ScannedDocument,
+        pages: List<DraftPage>,
+        paperSize: PaperSize,
+        quality: PdfQuality,
+        saveCopyToDownloads: Boolean = true,
+    ): ScannedDocument = withContext(Dispatchers.IO) {
+        require(pages.isNotEmpty()) { "Minimal harus ada 1 halaman dalam PDF." }
+        val targetPdf = File(doc.pdfPath)
+        targetPdf.parentFile?.mkdirs()
+        val tempPdf = File(targetPdf.parentFile, "${targetPdf.nameWithoutExtension}_tmp_${UUID.randomUUID().toString().take(6)}.pdf")
+        val targetThumb = File(doc.thumbnailPath)
+        val newThumb = File(scansDir, "${doc.id}_thumb_${System.currentTimeMillis()}.jpg")
+
+        val generated = SmartPdfGenerator.generatePdf(
+            pages = pages,
+            paperSize = paperSize,
+            quality = quality,
+            outputPdfFile = tempPdf,
+            thumbnailOutFile = newThumb,
+        )
+
+        // Atomically replace target PDF once generation succeeds
+        if (targetPdf.exists()) targetPdf.delete()
+        if (!tempPdf.renameTo(targetPdf)) {
+            tempPdf.copyTo(targetPdf, overwrite = true)
+            tempPdf.delete()
+        }
+        // Delete previous thumbnail so storage stays tidy and Coil refreshes from new path
+        if (targetThumb.exists() && targetThumb.absolutePath != newThumb.absolutePath) {
+            runCatching { targetThumb.delete() }
+        }
+
+        var updatedDevicePath = doc.devicePath
+        if (saveCopyToDownloads) {
+            val slugTitle = DocNaming.sanitizeSlug(doc.title).ifEmpty { "scan" }
+            exportPdfToDownloadsFolder(
+                srcFile = targetPdf,
+                folderName = doc.folderName,
+                fileBaseName = slugTitle,
+            ).onSuccess { savedPath ->
+                updatedDevicePath = savedPath
+            }
+        }
+
+        val updatedDoc = doc.copy(
+            thumbnailPath = newThumb.absolutePath,
+            pageCount = generated.pageCount,
+            pdfSizeBytes = generated.pdfSizeBytes,
+            rawSizeBytes = generated.rawTotalBytes,
+            devicePath = updatedDevicePath,
+        )
+        dao.upsert(updatedDoc)
+
+        // Clean up temporary draft files
+        pages.forEach { page ->
+            runCatching {
+                val f = File(page.originalPath)
+                if (f.exists() && f.absolutePath.startsWith(draftsDir.absolutePath)) {
+                    f.delete()
+                }
+            }
+        }
+        updatedDoc
     }
 
     fun buildShareIntent(doc: ScannedDocument): Intent? {

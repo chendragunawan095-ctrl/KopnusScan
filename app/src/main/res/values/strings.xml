@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Kopnus Scan</string>
-    <string name="tagline_smart_scan">Scan rapi, terang &amp; hemat ukuran</string>
+    <string name="tagline_smart_scan">Arsip PDF Cerdas Kopnuspos</string>
     <string name="action_scan">Scan</string>
     <string name="action_start_scan">Mulai Scan Dokumen</string>
     <string name="action_import_gallery">Galeri</string>
@@ -23,8 +23,8 @@
     <string name="action_open">Buka</string>
     <string name="action_edit_crop">Atur Tepi</string>
     <string name="search_documents_hint">Cari dokumen…</string>
-    <string name="empty_library_title">Belum ada dokumen</string>
-    <string name="empty_library_subtitle">Arahkan kamera ke kertas untuk deteksi tepi otomatis, hasil terang &amp; rapi, lalu simpan jadi PDF ukuran kecil berkualitas tinggi.</string>
+    <string name="empty_library_title">Siap Arsipkan Berkas?</string>
+    <string name="empty_library_subtitle">Pindai KTP, KK, SK, atau Karip dengan deteksi sudut otomatis, simpan rapi sesuai folder nama, dan kirim cepat ke WA Admin.</string>
     <string name="empty_search_title">Dokumen tidak ditemukan</string>
     <string name="empty_search_subtitle">Coba kata kunci lain atau buat scan baru.</string>
     <string name="camera_permission_title">Izin Kamera Diperlukan</string>

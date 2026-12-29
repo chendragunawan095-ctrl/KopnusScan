@@ -1,6 +1,11 @@
 package com.example.scanner
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -60,9 +65,11 @@ object SmartPdfGenerator {
             val srcFile = File(page.originalPath)
             rawTotal += max(page.rawSizeBytes, srcFile.length())
 
+            // Decode at high sensor resolution before perspective cropping so text stays razor-sharp
+            val decodeMaxEdge = min(4096, max(quality.maxLongEdgePx * 2, 3600))
             val loaded = DocumentEnhancer.loadOrientedBitmap(
                 srcFile,
-                maxLongEdge = quality.maxLongEdgePx + 400,
+                maxLongEdge = decodeMaxEdge,
             ) ?: error("Gagal membaca halaman ${index + 1}")
 
             val warped = DocumentEnhancer.warpPerspective(
@@ -86,15 +93,12 @@ object SmartPdfGenerator {
                 saveThumbnail(enhanced, thumbnailOutFile)
             }
 
-            val jpegQuality = if (page.filter.isMonochrome) {
-                quality.jpegQualityMono
-            } else {
-                quality.jpegQualityColor
-            }
-
-            val jpegStream = ByteArrayOutputStream(64 * 1024)
-            enhanced.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpegStream)
-            val jpegBytes = jpegStream.toByteArray()
+            // Encode at high sharpness while keeping page size strictly compact via adaptive budget
+            val jpegBytes = encodeAdaptiveJpeg(
+                bitmap = enhanced,
+                isMonochrome = page.filter.isMonochrome,
+                quality = quality,
+            )
 
             val imgW = enhanced.width
             val imgH = enhanced.height
@@ -146,6 +150,169 @@ object SmartPdfGenerator {
     }
 
     /**
+     * Composes front and/or back ID card scans onto a single crisp white A4 PDF page
+     * with clean subtle frames and "DEPAN" / "BELAKANG" labels.
+     */
+    fun generateMergedIdCardPdf(
+        frontFile: File?,
+        backFile: File?,
+        filter: ScanFilter,
+        quality: PdfQuality,
+        outputPdfFile: File,
+        thumbnailOutFile: File,
+    ): GeneratedPdfResult {
+        require(frontFile != null || backFile != null) { "Minimal 1 sisi kartu harus diisi." }
+        outputPdfFile.parentFile?.mkdirs()
+        thumbnailOutFile.parentFile?.mkdirs()
+
+        val (canvasW, canvasH) = when (quality) {
+            PdfQuality.COMPACT -> 1240 to 1754
+            PdfQuality.BALANCED -> 1654 to 2339
+            PdfQuality.HIGH -> 2000 to 2828
+        }
+
+        val pageBitmap = Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(pageBitmap)
+        canvas.drawColor(Color.WHITE)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#DCE4F0")
+            style = Paint.Style.STROKE
+            strokeWidth = (canvasW * 0.0022f).coerceAtLeast(2f)
+        }
+        val slotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F8FAFD")
+            style = Paint.Style.FILL
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0D2C5C")
+            textSize = canvasW * 0.022f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val headerLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F36F21")
+            strokeWidth = (canvasW * 0.003f).coerceAtLeast(3f)
+        }
+
+        val marginX = canvasW * 0.10f
+        val maxCardW = canvasW - marginX * 2f
+        val slotTopMargin = canvasH * 0.11f
+        val slotGap = canvasH * 0.08f
+        val slotH = (canvasH - slotTopMargin * 2f - slotGap) / 2f
+
+        var rawTotal = 0L
+
+        fun drawCardSlot(file: File?, label: String, topY: Float) {
+            val slotRect = RectF(marginX, topY, marginX + maxCardW, topY + slotH)
+            // Header label above slot
+            canvas.drawText(label, canvasW * 0.5f, topY - canvasH * 0.018f, labelPaint)
+            val accentHalf = canvasW * 0.045f
+            val accentY = topY - canvasH * 0.008f
+            canvas.drawLine(canvasW * 0.5f - accentHalf, accentY, canvasW * 0.5f + accentHalf, accentY, headerLinePaint)
+
+            canvas.drawRoundRect(slotRect, canvasW * 0.015f, canvasW * 0.015f, slotFillPaint)
+            canvas.drawRoundRect(slotRect, canvasW * 0.015f, canvasW * 0.015f, borderPaint)
+
+            if (file == null || !file.exists()) return
+            rawTotal += file.length()
+
+            val cardBmp = processCardBitmap(
+                file = file,
+                filter = filter,
+                targetMaxEdge = maxCardW.roundToInt(),
+            ) ?: return
+
+            val pad = canvasW * 0.024f
+            val availW = max(10f, maxCardW - pad * 2f)
+            val availH = max(10f, slotH - pad * 2f)
+            val fitScale = min(availW / cardBmp.width.toFloat(), availH / cardBmp.height.toFloat())
+            val drawW = cardBmp.width * fitScale
+            val drawH = cardBmp.height * fitScale
+            val drawLeft = (canvasW - drawW) * 0.5f
+            val drawTop = topY + (slotH - drawH) * 0.5f
+            val dstRect = RectF(drawLeft, drawTop, drawLeft + drawW, drawTop + drawH)
+
+            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(cardBmp, null, dstRect, bitmapPaint)
+            canvas.drawRect(dstRect, borderPaint)
+            cardBmp.recycle()
+        }
+
+        if (frontFile != null && backFile != null) {
+            drawCardSlot(frontFile, "DEPAN", slotTopMargin)
+            drawCardSlot(backFile, "BELAKANG", slotTopMargin + slotH + slotGap)
+        } else if (frontFile != null) {
+            val centeredTop = (canvasH - slotH) * 0.5f
+            drawCardSlot(frontFile, "DEPAN", centeredTop)
+        } else {
+            val centeredTop = (canvasH - slotH) * 0.5f
+            drawCardSlot(backFile, "BELAKANG", centeredTop)
+        }
+
+        saveThumbnail(pageBitmap, thumbnailOutFile)
+
+        val jpegBytes = encodeAdaptiveJpeg(
+            bitmap = pageBitmap,
+            isMonochrome = filter.isMonochrome,
+            quality = quality,
+        )
+        pageBitmap.recycle()
+
+        val pageData = PageImageData(
+            jpegBytes = jpegBytes,
+            widthPx = canvasW,
+            heightPx = canvasH,
+            pageWidthPt = PaperSize.A4.widthPt.toFloat(),
+            pageHeightPt = PaperSize.A4.heightPt.toFloat(),
+            drawX = 0f,
+            drawY = 0f,
+            drawW = PaperSize.A4.widthPt.toFloat(),
+            drawH = PaperSize.A4.heightPt.toFloat(),
+        )
+        writePdfFile(listOf(pageData), outputPdfFile)
+
+        return GeneratedPdfResult(
+            pdfFile = outputPdfFile,
+            pdfSizeBytes = outputPdfFile.length(),
+            pageCount = 1,
+            rawTotalBytes = max(rawTotal, outputPdfFile.length()),
+        )
+    }
+
+    private fun processCardBitmap(
+        file: File,
+        filter: ScanFilter,
+        targetMaxEdge: Int,
+    ): Bitmap? {
+        val loaded = DocumentEnhancer.loadOrientedBitmap(file, maxLongEdge = min(3200, max(targetMaxEdge * 2, 2200)))
+            ?: return null
+        val detectBmp = DocumentEnhancer.loadOrientedBitmap(file, maxLongEdge = 800)
+        val quad = if (detectBmp != null) {
+            val edge = DocumentEdgeDetector.detectFromBitmap(detectBmp)
+            detectBmp.recycle()
+            if (edge.confidence >= 0.36f && edge.isReasonable()) edge else DocumentQuad.fullFrame(0f)
+        } else {
+            DocumentQuad.fullFrame(0f)
+        }
+        val warped = DocumentEnhancer.warpPerspective(
+            src = loaded,
+            quad = quad,
+            rotationDegrees = 0,
+            maxLongEdge = targetMaxEdge,
+        )
+        if (warped !== loaded) loaded.recycle()
+        val enhanced = DocumentEnhancer.enhance(
+            src = warped,
+            filter = filter,
+            brightness = 0f,
+            contrast = 1.0f,
+        )
+        if (enhanced !== warped) warped.recycle()
+        return enhanced
+    }
+
+    /**
      * Estimates final PDF file size in bytes without re-encoding all full-res pages.
      */
     fun estimatePdfSizeBytes(
@@ -157,30 +324,58 @@ object SmartPdfGenerator {
         for (page in pages) {
             val baseKb = when (quality) {
                 PdfQuality.COMPACT -> when (page.filter) {
-                    ScanFilter.BW_SHARP -> 72L
-                    ScanFilter.GRAYSCALE -> 95L
-                    ScanFilter.AUTO -> 125L
-                    ScanFilter.MAGIC_COLOR -> 155L
-                    ScanFilter.ORIGINAL -> 185L
+                    ScanFilter.BW_SHARP -> 65L
+                    ScanFilter.GRAYSCALE -> 85L
+                    ScanFilter.AUTO -> 115L
+                    ScanFilter.MAGIC_COLOR -> 145L
+                    ScanFilter.ORIGINAL -> 175L
                 }
                 PdfQuality.BALANCED -> when (page.filter) {
-                    ScanFilter.BW_SHARP -> 115L
-                    ScanFilter.GRAYSCALE -> 150L
-                    ScanFilter.AUTO -> 210L
-                    ScanFilter.MAGIC_COLOR -> 265L
-                    ScanFilter.ORIGINAL -> 330L
+                    ScanFilter.BW_SHARP -> 105L
+                    ScanFilter.GRAYSCALE -> 140L
+                    ScanFilter.AUTO -> 195L
+                    ScanFilter.MAGIC_COLOR -> 250L
+                    ScanFilter.ORIGINAL -> 295L
                 }
                 PdfQuality.HIGH -> when (page.filter) {
-                    ScanFilter.BW_SHARP -> 195L
-                    ScanFilter.GRAYSCALE -> 260L
-                    ScanFilter.AUTO -> 360L
-                    ScanFilter.MAGIC_COLOR -> 470L
-                    ScanFilter.ORIGINAL -> 580L
+                    ScanFilter.BW_SHARP -> 185L
+                    ScanFilter.GRAYSCALE -> 245L
+                    ScanFilter.AUTO -> 345L
+                    ScanFilter.MAGIC_COLOR -> 440L
+                    ScanFilter.ORIGINAL -> 520L
                 }
             }
             total += baseKb * 1024L
         }
         return total
+    }
+
+    /**
+     * Adaptive JPEG encoder: starts at high crisp quality so text pages stay sharp,
+     * and gently steps quality down only if a dense/photo-heavy page exceeds the
+     * preset's compact per-page KB budget (never dropping below [PdfQuality.minJpegQuality]).
+     */
+    private fun encodeAdaptiveJpeg(
+        bitmap: Bitmap,
+        isMonochrome: Boolean,
+        quality: PdfQuality,
+    ): ByteArray {
+        val startQ = if (isMonochrome) quality.jpegQualityMono else quality.jpegQualityColor
+        val targetBytes = (if (isMonochrome) quality.targetMaxKbMono else quality.targetMaxKbColor) * 1024
+        val minQ = quality.minJpegQuality
+        var q = startQ
+        var bestBytes = ByteArray(0)
+        val stream = ByteArrayOutputStream(96 * 1024)
+
+        while (true) {
+            stream.reset()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, q, stream)
+            val bytes = stream.toByteArray()
+            bestBytes = bytes
+            if (bytes.size <= targetBytes || q <= minQ) break
+            q = (q - 6).coerceAtLeast(minQ)
+        }
+        return bestBytes
     }
 
     private fun saveThumbnail(bitmap: Bitmap, outFile: File) {

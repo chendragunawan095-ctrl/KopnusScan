@@ -46,8 +46,10 @@ import com.example.data.ScannedDocument
 import com.example.ui.ScannerViewModel
 import com.example.ui.screens.CameraScanScreen
 import com.example.ui.screens.CropAdjustScreen
+import com.example.ui.screens.EditPdfPagesScreen
 import com.example.ui.screens.EnhanceStudioScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.IdCardMergeScreen
 import com.example.ui.screens.PdfViewerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.KopnusScanTheme
@@ -58,9 +60,12 @@ object Routes {
     const val CROP = "crop"
     const val ENHANCE = "enhance"
     const val VIEWER = "viewer/{docId}"
+    const val EDIT_PDF = "edit_pdf/{docId}"
+    const val ID_CARD_MERGE = "id_card_merge"
     const val SETTINGS = "settings"
 
     fun viewer(docId: String): String = "viewer/$docId"
+    fun editPdf(docId: String): String = "edit_pdf/$docId"
 }
 
 class MainActivity : ComponentActivity() {
@@ -94,6 +99,8 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
     val draftState by vm.draftState.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val snackbarMessage by vm.snackbarMessage.collectAsStateWithLifecycle()
+    val pendingScanDocType by vm.pendingScanDocType.collectAsStateWithLifecycle()
+    val editingDocument by vm.editingDocument.collectAsStateWithLifecycle()
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage ?: return@LaunchedEffect
@@ -105,8 +112,15 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20),
     ) { uris ->
         if (uris.isNotEmpty()) {
+            val activeEditDoc = vm.editingDocument.value
             vm.importPhotoUris(uris) {
-                if (navController.currentDestination?.route != Routes.ENHANCE) {
+                if (activeEditDoc != null) {
+                    if (navController.currentDestination?.route?.startsWith("edit_pdf/") != true) {
+                        navController.navigate(Routes.editPdf(activeEditDoc.id)) {
+                            popUpTo(Routes.viewer(activeEditDoc.id))
+                        }
+                    }
+                } else if (navController.currentDestination?.route != Routes.ENHANCE) {
                     navController.navigate(Routes.ENHANCE) {
                         popUpTo(Routes.HOME)
                     }
@@ -158,6 +172,7 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
         if (intent != null) {
             runCatching {
                 context.startActivity(intent)
+                vm.markSentToWhatsApp(docs)
             }.onFailure {
                 // Fallback to standard share sheet if WA direct intent fails on a custom ROM
                 val fallback = vm.repository.buildWhatsAppAdminShareIntent(
@@ -167,6 +182,7 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
                 )
                 if (fallback != null) {
                     context.startActivity(Intent.createChooser(fallback, "Kirim PDF ke Admin"))
+                    vm.markSentToWhatsApp(docs)
                 }
             }
         } else {
@@ -193,6 +209,17 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
                     onStartScan = {
                         vm.startFreshDraft()
                         navController.navigate(Routes.CAMERA)
+                    },
+                    onOpenIdCardMerge = {
+                        navController.navigate(Routes.ID_CARD_MERGE)
+                    },
+                    onChecklistItemClick = { item ->
+                        if (item.isComplete && item.matchingDocId != null) {
+                            navController.navigate(Routes.viewer(item.matchingDocId))
+                        } else {
+                            vm.startFreshDraft(initialDocType = item.docType)
+                            navController.navigate(Routes.CAMERA)
+                        }
                     },
                     onImportGallery = {
                         vm.startFreshDraft()
@@ -225,8 +252,13 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
                     },
                     onImportGallery = { launchGalleryPicker() },
                     onOpenReview = {
-                        navController.navigate(Routes.ENHANCE) {
-                            popUpTo(Routes.HOME)
+                        val activeEditDoc = vm.editingDocument.value
+                        if (activeEditDoc != null) {
+                            navController.popBackStack(Routes.editPdf(activeEditDoc.id), inclusive = false)
+                        } else {
+                            navController.navigate(Routes.ENHANCE) {
+                                popUpTo(Routes.HOME)
+                            }
                         }
                     },
                     onBack = { navController.popBackStack() },
@@ -249,6 +281,7 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
                 EnhanceStudioScreen(
                     draft = draftState,
                     activeFolderName = settings.activeFolderName,
+                    initialDocType = pendingScanDocType,
                     existingFolders = libraryState.folders.map { it.name },
                     defaultPaperSize = settings.defaultPaperSize,
                     defaultQuality = settings.defaultQuality,
@@ -304,6 +337,11 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
                     onSendWhatsAppAdmin = { d ->
                         sendToWhatsAppAdmin(listOf(d), d.folderName)
                     },
+                    onEditPages = { d ->
+                        vm.startEditingPdf(d) {
+                            navController.navigate(Routes.editPdf(d.id))
+                        }
+                    },
                     onDownload = vm::saveToDownloads,
                     onRename = { d, newTitle -> vm.renameDocument(d.id, newTitle) },
                     onDelete = { d ->
@@ -311,6 +349,61 @@ private fun KopnusScanRoot(vm: ScannerViewModel) {
                             navController.popBackStack(Routes.HOME, inclusive = false)
                         }
                     },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+
+            composable(
+                route = Routes.EDIT_PDF,
+                arguments = listOf(navArgument("docId") { type = NavType.StringType }),
+            ) {
+                EditPdfPagesScreen(
+                    document = editingDocument,
+                    pages = draftState.pages,
+                    isBusy = draftState.isBusy,
+                    onMovePage = vm::moveDraftPage,
+                    onRotatePage = vm::rotateDraftPageAt,
+                    onDeletePage = vm::removePage,
+                    onAddFromCamera = { navController.navigate(Routes.CAMERA) },
+                    onAddFromGallery = { launchGalleryPicker() },
+                    onSaveChanges = {
+                        vm.saveEditedPdf {
+                            navController.popBackStack()
+                        }
+                    },
+                    onBack = {
+                        vm.clearEditingPdf()
+                        navController.popBackStack()
+                    },
+                )
+            }
+
+            composable(Routes.ID_CARD_MERGE) {
+                IdCardMergeScreen(
+                    activeFolderName = settings.activeFolderName,
+                    defaultFilter = settings.defaultFilter,
+                    defaultQuality = settings.defaultQuality,
+                    defaultAutoSaveDownloads = settings.autoSaveToDownloads,
+                    isBusy = draftState.isBusy,
+                    createCaptureFile = vm.repository::createDraftCaptureFile,
+                    importImageUri = vm.repository::importImageUri,
+                    onExportMerged = { frontFile, backFile, folder, cardType, filter, quality, saveToDownloads ->
+                        vm.exportMergedIdCard(
+                            frontFile = frontFile,
+                            backFile = backFile,
+                            folderName = folder,
+                            cardType = cardType,
+                            filter = filter,
+                            quality = quality,
+                            saveCopyToDownloads = saveToDownloads,
+                        ) { savedDoc ->
+                            navController.navigate(Routes.viewer(savedDoc.id)) {
+                                popUpTo(Routes.HOME)
+                            }
+                            vm.showMessage("Kartu ${savedDoc.title}.pdf (1 lembar A4) tersimpan!")
+                        }
+                    },
+                    onShowMessage = vm::showMessage,
                     onBack = { navController.popBackStack() },
                 )
             }

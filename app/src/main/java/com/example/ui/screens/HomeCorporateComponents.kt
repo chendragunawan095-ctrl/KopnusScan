@@ -30,14 +30,23 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import com.example.ui.ChecklistDocItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -105,14 +114,14 @@ fun KopnusCorporateHeroHeader(
                 ),
             ),
     ) {
-        // Subtle geometric corporate ribbon background art
+        // Geometric corporate navy-orange ribbon background art
         AsyncImage(
             model = R.drawable.img_kopnus_hero_bg_1798561839588,
             contentDescription = null,
             placeholder = previewPainter,
             error = previewPainter,
             contentScale = ContentScale.Crop,
-            alpha = 0.42f,
+            alpha = 0.62f,
             modifier = Modifier.matchParentSize(),
         )
         // Left-side navy readability gradient veil
@@ -122,8 +131,8 @@ fun KopnusCorporateHeroHeader(
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
-                            BrandHeroTop.copy(alpha = 0.88f),
-                            BrandHeroTop.copy(alpha = 0.50f),
+                            BrandHeroTop.copy(alpha = 0.86f),
+                            BrandHeroTop.copy(alpha = 0.42f),
                             Color.Transparent,
                         ),
                     ),
@@ -235,24 +244,30 @@ fun KopnusCorporateHeroHeader(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                // Dual-tone corporate badge
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            Brush.linearGradient(
-                                                colors = listOf(BrandOrangeGlow, BrandOrangeAccent),
-                                            ),
-                                        ),
-                                    contentAlignment = Alignment.Center,
+                                // Dual-tone corporate badge with subtle luminous rim
+                                Surface(
+                                    shape = RoundedCornerShape(15.dp),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.28f)),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.size(48.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DocumentScanner,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(25.dp),
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(BrandOrangeGlow, BrandOrangeAccent),
+                                                ),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DocumentScanner,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -404,6 +419,7 @@ fun FloatingFolderActionHub(
     documentsCount: Int,
     onOpenFolderDialog: () -> Unit,
     onStartScan: () -> Unit,
+    onOpenIdCardMerge: () -> Unit,
     onQuickSendWhatsApp: () -> Unit,
     onEnterSelectionMode: () -> Unit,
     modifier: Modifier = Modifier,
@@ -493,18 +509,19 @@ fun FloatingFolderActionHub(
                 }
             }
 
-            if (documentsCount > 0) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (documentsCount > 0) {
                     // Quick Send WA Admin (Signature Kopnuspos Orange)
                     Button(
                         onClick = onQuickSendWhatsApp,
@@ -513,9 +530,9 @@ fun FloatingFolderActionHub(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = MaterialTheme.colorScheme.onSecondary,
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .weight(1.25f)
+                            .weight(1.15f)
                             .testTag("home_quick_send_wa_button"),
                     ) {
                         Icon(
@@ -523,7 +540,7 @@ fun FloatingFolderActionHub(
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = "Kirim WA ($documentsCount)",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
@@ -539,9 +556,9 @@ fun FloatingFolderActionHub(
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.primary,
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .weight(0.95f)
+                            .weight(0.85f)
                             .testTag("home_select_mode_button"),
                     ) {
                         Icon(
@@ -549,28 +566,188 @@ fun FloatingFolderActionHub(
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Pilih PDF",
+                            text = "Pilih",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
                         )
                     }
-                    // Quick Scan icon button
-                    Surface(
-                        onClick = onStartScan,
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primary,
+                }
+                // Merge Front+Back ID Card button
+                OutlinedButton(
+                    onClick = onOpenIdCardMerge,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.secondary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = if (documentsCount > 0) {
+                        Modifier
+                            .weight(0.95f)
+                            .testTag("home_id_merge_button")
+                    } else {
+                        Modifier
+                            .weight(1f)
+                            .testTag("home_id_merge_button")
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Badge,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (documentsCount > 0) "Gabung ID" else "Gabung KTP / Kartu",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                // Quick Scan icon button
+                Surface(
+                    onClick = onStartScan,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                ) {
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier.size(48.dp),
-                            contentAlignment = Alignment.Center,
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = stringResource(R.string.action_scan),
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FolderChecklistCard(
+    folderName: String,
+    items: List<ChecklistDocItem>,
+    onItemClick: (ChecklistDocItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (folderName.isBlank() || items.isEmpty()) return
+    val completeCount = items.count { it.isComplete }
+    val allDone = completeCount == items.size
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (allDone) {
+                Color(0xFF1F8E5A).copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("folder_checklist_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Cek Kelengkapan • $folderName",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = if (allDone) {
+                        Color(0xFF1F8E5A).copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                ) {
+                    Text(
+                        text = "$completeCount/${items.size} Lengkap",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                        ),
+                        color = if (allDone) Color(0xFF1F8E5A) else MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items.forEach { item ->
+                    Surface(
+                        onClick = { onItemClick(item) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (item.isComplete) {
+                            Color(0xFF1F8E5A).copy(alpha = 0.12f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (item.isComplete) {
+                                Color(0xFF1F8E5A).copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                        modifier = Modifier.testTag("checklist_chip_${item.docType}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.DocumentScanner,
-                                contentDescription = stringResource(R.string.action_scan),
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(20.dp),
+                                imageVector = if (item.isComplete) {
+                                    Icons.Rounded.CheckCircle
+                                } else {
+                                    Icons.Rounded.RadioButtonUnchecked
+                                },
+                                contentDescription = if (item.isComplete) "Lengkap" else "Belum ada",
+                                tint = if (item.isComplete) {
+                                    Color(0xFF1F8E5A)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (item.isComplete) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = if (item.isComplete) {
+                                    Color(0xFF156640)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                             )
                         }
                     }
@@ -747,18 +924,22 @@ fun CorporateEmptyLibraryView(
     }
 
     Column(
-        modifier = modifier.padding(horizontal = 16.dp),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        // Elevated Corporate Showcase Card
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 4.dp,
+            shape = RoundedCornerShape(26.dp),
+            color = Color(0xFFF4F6FB),
+            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)),
+            shadowElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 310.dp),
+                .widthIn(max = 330.dp),
         ) {
             Column {
                 Box(
@@ -767,26 +948,66 @@ fun CorporateEmptyLibraryView(
                         .height(4.dp)
                         .background(
                             Brush.horizontalGradient(
-                                colors = listOf(BrandHeroTop, BrandOrangeAccent),
+                                colors = listOf(BrandHeroTop, BrandHeroBottom, BrandOrangeAccent, BrandOrangeGlow),
                             ),
                         ),
                 )
-                AsyncImage(
-                    model = R.drawable.img_empty_navy_orange_1798561336689,
-                    contentDescription = "Ilustrasi pemindaian dokumen cerdas",
-                    placeholder = previewPainter,
-                    error = previewPainter,
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(4f / 3f),
-                )
+                ) {
+                    AsyncImage(
+                        model = R.drawable.img_empty_navy_orange_1798561336689,
+                        contentDescription = "Ilustrasi pemindaian dokumen Kopnuspos",
+                        placeholder = previewPainter,
+                        error = previewPainter,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                    // Floating Navy-Orange corporate badge inside illustration frame
+                    Surface(
+                        shape = CircleShape,
+                        color = BrandHeroTop.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, BrandOrangeGlow.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(BrandOrangeGlow),
+                            )
+                            Text(
+                                text = "RESOLUSI MAKSIMAL • PDF RINGAN",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.9.sp,
+                                ),
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(22.dp))
+
+        Spacer(Modifier.height(18.dp))
+
         Text(
-            text = "Siap Arsipkan Berkas?",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            text = stringResource(R.string.empty_library_title),
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center,
         )
@@ -796,46 +1017,162 @@ fun CorporateEmptyLibraryView(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier.widthIn(max = 330.dp),
         )
-        Spacer(Modifier.height(20.dp))
+
+        Spacer(Modifier.height(16.dp))
+
+        // 3 Compact Corporate Feature Highlights
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 360.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            EmptyFeaturePill(
+                icon = Icons.Rounded.CropFree,
+                label = "Crop Presisi",
+                accent = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            EmptyFeaturePill(
+                icon = Icons.Rounded.PictureAsPdf,
+                label = "PDF Tajam",
+                accent = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.weight(1f),
+            )
+            EmptyFeaturePill(
+                icon = Icons.AutoMirrored.Rounded.Send,
+                label = "Kirim WA",
+                accent = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        // Signature Gradient Orange Primary CTA + Navy Outlined Secondary
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 360.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(
+            Surface(
                 onClick = onStartScan,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                modifier = Modifier.testTag("empty_start_scan_button"),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .weight(1.45f)
+                    .height(52.dp)
+                    .testTag("empty_start_scan_button"),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.DocumentScanner,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.action_start_scan))
+                Box(
+                    modifier = Modifier
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(BrandOrangeAccent, BrandOrangeGlow),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.action_start_scan),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             OutlinedButton(
                 onClick = onImportGallery,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                modifier = Modifier.testTag("empty_import_gallery_button"),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .weight(0.85f)
+                    .height(52.dp)
+                    .testTag("empty_import_gallery_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AddPhotoAlternate,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(19.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.action_import_gallery))
+                Text(
+                    text = stringResource(R.string.action_import_gallery),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                )
             }
         }
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+@Composable
+private fun EmptyFeaturePill(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.dp,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MaterialTheme.typography.bodySmall.fontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

@@ -19,4 +19,6 @@ data class ScannedDocument(
     val folderName: String = "",
     val docType: String = "",
     val devicePath: String = "",
+    val sentToWaAt: Long = 0L,
+    val sentCount: Int = 0,
 )

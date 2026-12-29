@@ -2,17 +2,26 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Size
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import java.util.concurrent.TimeUnit
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -213,10 +222,31 @@ private fun LiveDocumentCameraContent(
     var lastActivityMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var idleCountdownSec by remember { mutableStateOf<Int?>(null) }
 
-    val imageCapture = remember {
+    var captureResolutionLabel by remember { mutableStateOf<String?>(null) }
+    var activeCamera by remember { mutableStateOf<Camera?>(null) }
+    var focusRingPoint by remember { mutableStateOf<Offset?>(null) }
+
+    val highResCaptureSelector = remember {
+        ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+            .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
+            .build()
+    }
+
+    val imageCapture = remember(highResCaptureSelector) {
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setJpegQuality(98)
+            .setResolutionSelector(highResCaptureSelector)
             .build()
+    }
+
+    LaunchedEffect(focusRingPoint) {
+        if (focusRingPoint != null) {
+            delay(850)
+            focusRingPoint = null
+        }
     }
 
     LaunchedEffect(flashMode) {
@@ -304,7 +334,7 @@ private fun LiveDocumentCameraContent(
 
     val previewView = remember {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -317,10 +347,27 @@ private fun LiveDocumentCameraContent(
         val providerFuture = ProcessCameraProvider.getInstance(context)
         val listener = Runnable {
             val cameraProvider = runCatching { providerFuture.get() }.getOrNull() ?: return@Runnable
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(previewView.surfaceProvider)
-            }
+            val previewSelector = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                .build()
+            val preview = Preview.Builder()
+                .setResolutionSelector(previewSelector)
+                .build()
+                .also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+            val analysisSelector = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(1280, 960),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    ),
+                )
+                .build()
             val analysis = ImageAnalysis.Builder()
+                .setResolutionSelector(analysisSelector)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
                 .also { analyzer ->
@@ -426,22 +473,53 @@ private fun LiveDocumentCameraContent(
 
             runCatching {
                 cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(
+                val camera = cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     preview,
                     imageCapture,
                     analysis,
                 )
+                activeCamera = camera
+                val resInfo = imageCapture.resolutionInfo
+                if (resInfo != null) {
+                    val rw = resInfo.resolution.width
+                    val rh = resInfo.resolution.height
+                    val mp = ((rw.toLong() * rh.toLong()) / 100_000L) / 10.0
+                    captureResolutionLabel = if (mp >= 1.0) {
+                        "${rw}×${rh} • ${String.format(java.util.Locale.US, "%.1f", mp).replace('.', ',')} MP"
+                    } else {
+                        "${rw}×${rh}"
+                    }
+                }
             }
         }
         providerFuture.addListener(listener, ContextCompat.getMainExecutor(context))
         onDispose {
+            activeCamera = null
             runCatching { providerFuture.get().unbindAll() }
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF060E1A))
+            .pointerInput(activeCamera) {
+                detectTapGestures { offset ->
+                    val cam = activeCamera ?: return@detectTapGestures
+                    val point = previewView.meteringPointFactory.createPoint(offset.x, offset.y)
+                    val action = FocusMeteringAction.Builder(
+                        point,
+                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+                    )
+                        .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                        .build()
+                    runCatching { cam.cameraControl.startFocusAndMetering(action) }
+                    focusRingPoint = offset
+                }
+            },
+    ) {
         AndroidView(
             factory = { previewView },
             modifier = Modifier.fillMaxSize(),
@@ -454,6 +532,17 @@ private fun LiveDocumentCameraContent(
             stableProgress = stableProgress,
             modifier = Modifier.fillMaxSize(),
         )
+
+        focusRingPoint?.let { pt ->
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    color = OrangeVibrant,
+                    radius = 28.dp.toPx(),
+                    center = pt,
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
+        }
 
         if (flashFeedback) {
             Box(
@@ -575,49 +664,69 @@ private fun LiveDocumentCameraContent(
 
             Spacer(Modifier.height(8.dp))
 
-            // Active folder badge + Target page pills
-            Row(
+            // Active folder badge + Max resolution badge + Target page pills
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (activeFolderName.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.Black.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, OrangeVibrant.copy(alpha = 0.55f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Black.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, OrangeVibrant.copy(alpha = 0.55f)),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Folder,
-                                contentDescription = null,
-                                tint = OrangeVibrant,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = OrangeVibrant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = activeFolderName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+                captureResolutionLabel?.let { resLabel ->
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF081E3E).copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier.testTag("camera_resolution_badge"),
+                        ) {
                             Text(
-                                text = activeFolderName,
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "MAX • $resLabel",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             )
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
                 }
                 if (targetPages > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF0B1F3A).copy(alpha = 0.9f),
-                    ) {
-                        Text(
-                            text = "Target: ${draftPages.size}/$targetPages hal",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = OrangeVibrant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF0B1F3A).copy(alpha = 0.9f),
+                        ) {
+                            Text(
+                                text = "Target: ${draftPages.size}/$targetPages hal",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = OrangeVibrant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -894,22 +1003,38 @@ private fun LiveEdgeOverlay(
     )
 
     Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
+        val cw = size.width
+        val ch = size.height
+        val targetAspect = if (ch >= cw) 3f / 4f else 4f / 3f
+        val vpW: Float
+        val vpH: Float
+        val left: Float
+        val top: Float
+        if (cw / ch > targetAspect) {
+            vpH = ch
+            vpW = ch * targetAspect
+            left = (cw - vpW) * 0.5f
+            top = 0f
+        } else {
+            vpW = cw
+            vpH = cw / targetAspect
+            left = 0f
+            top = (ch - vpH) * 0.5f
+        }
 
         if (showGrid) {
             val gridColor = Color.White.copy(alpha = 0.25f)
-            drawLine(gridColor, Offset(w / 3f, 0f), Offset(w / 3f, h), strokeWidth = 1.dp.toPx())
-            drawLine(gridColor, Offset(2f * w / 3f, 0f), Offset(2f * w / 3f, h), strokeWidth = 1.dp.toPx())
-            drawLine(gridColor, Offset(0f, h / 3f), Offset(w, h / 3f), strokeWidth = 1.dp.toPx())
-            drawLine(gridColor, Offset(0f, 2f * h / 3f), Offset(w, 2f * h / 3f), strokeWidth = 1.dp.toPx())
+            drawLine(gridColor, Offset(left + vpW / 3f, top), Offset(left + vpW / 3f, top + vpH), strokeWidth = 1.dp.toPx())
+            drawLine(gridColor, Offset(left + 2f * vpW / 3f, top), Offset(left + 2f * vpW / 3f, top + vpH), strokeWidth = 1.dp.toPx())
+            drawLine(gridColor, Offset(left, top + vpH / 3f), Offset(left + vpW, top + vpH / 3f), strokeWidth = 1.dp.toPx())
+            drawLine(gridColor, Offset(left, top + 2f * vpH / 3f), Offset(left + vpW, top + 2f * vpH / 3f), strokeWidth = 1.dp.toPx())
         }
 
         if (quad != null) {
-            val tl = Offset(quad.topLeft.x * w, quad.topLeft.y * h)
-            val tr = Offset(quad.topRight.x * w, quad.topRight.y * h)
-            val br = Offset(quad.bottomRight.x * w, quad.bottomRight.y * h)
-            val bl = Offset(quad.bottomLeft.x * w, quad.bottomLeft.y * h)
+            val tl = Offset(left + quad.topLeft.x * vpW, top + quad.topLeft.y * vpH)
+            val tr = Offset(left + quad.topRight.x * vpW, top + quad.topRight.y * vpH)
+            val br = Offset(left + quad.bottomRight.x * vpW, top + quad.bottomRight.y * vpH)
+            val bl = Offset(left + quad.bottomLeft.x * vpW, top + quad.bottomLeft.y * vpH)
 
             val path = Path().apply {
                 moveTo(tl.x, tl.y)
@@ -930,19 +1055,23 @@ private fun LiveEdgeOverlay(
                 drawCircle(lineColor, radius = dotRadius * 0.55f, center = pt)
             }
         } else {
-            val padX = w * 0.10f
-            val padY = h * 0.18f
+            val padX = vpW * 0.08f
+            val padY = vpH * 0.10f
             val arm = 28.dp.toPx()
             val guideColor = Color.White.copy(alpha = 0.55f)
             val stroke = 3.dp.toPx()
-            drawLine(guideColor, Offset(padX, padY), Offset(padX + arm, padY), strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(guideColor, Offset(padX, padY), Offset(padX, padY + arm), strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(guideColor, Offset(w - padX, padY), Offset(w - padX - arm, padY), strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(guideColor, Offset(w - padX, padY), Offset(w - padX, padY + arm), strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(guideColor, Offset(padX, h - padY), Offset(padX + arm, h - padY), strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(guideColor, Offset(padX, h - padY), Offset(padX, h - padY - arm), strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(guideColor, Offset(w - padX, h - padY), Offset(w - padX - arm, h - padY), strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(guideColor, Offset(w - padX, h - padY), Offset(w - padX, h - padY - arm), strokeWidth = stroke, cap = StrokeCap.Round)
+            val gx0 = left + padX
+            val gy0 = top + padY
+            val gx1 = left + vpW - padX
+            val gy1 = top + vpH - padY
+            drawLine(guideColor, Offset(gx0, gy0), Offset(gx0 + arm, gy0), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(guideColor, Offset(gx0, gy0), Offset(gx0, gy0 + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(guideColor, Offset(gx1, gy0), Offset(gx1 - arm, gy0), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(guideColor, Offset(gx1, gy0), Offset(gx1, gy0 + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(guideColor, Offset(gx0, gy1), Offset(gx0 + arm, gy1), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(guideColor, Offset(gx0, gy1), Offset(gx0, gy1 - arm), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(guideColor, Offset(gx1, gy1), Offset(gx1 - arm, gy1), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(guideColor, Offset(gx1, gy1), Offset(gx1, gy1 - arm), strokeWidth = stroke, cap = StrokeCap.Round)
         }
     }
 }

@@ -32,11 +32,22 @@ object DocumentEnhancer {
             sample *= 2
         }
 
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+        var raw: Bitmap? = null
+        var attempt = 0
+        while (raw == null && attempt < 4) {
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            raw = try {
+                BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            } catch (_: OutOfMemoryError) {
+                sample *= 2
+                null
+            }
+            attempt++
         }
-        val raw = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+        if (raw == null) return null
         val exifAngle = readExifRotation(file.absolutePath)
         val rotated = if (exifAngle != 0) rotateBitmap(raw, exifAngle) else raw
         if (rotated !== raw) raw.recycle()
@@ -209,16 +220,21 @@ object DocumentEnhancer {
                         var g = applyBC(ng, finalBright, finalContrast)
                         var b = applyBC(nb, finalBright, finalContrast)
 
-                        if (nl > 218 && isLowSaturation(r0, g0, b0, 34)) {
-                            val blend = ((nl - 218) / 28f).coerceIn(0f, 1f)
+                        if (nl > 212 && isLowSaturation(r0, g0, b0, 36)) {
+                            val blend = ((nl - 212) / 26f).coerceIn(0f, 1f)
                             r = (r + (255 - r) * blend).roundToInt()
                             g = (g + (255 - g) * blend).roundToInt()
                             b = (b + (255 - b) * blend).roundToInt()
-                        } else if (luma < 90) {
+                            if (r >= 242 && g >= 242 && b >= 242) {
+                                r = 255
+                                g = 255
+                                b = 255
+                            }
+                        } else if (luma < 92) {
                             // Deepen dark ink slightly for crisp legibility
-                            r = (r * 0.88f).roundToInt()
-                            g = (g * 0.88f).roundToInt()
-                            b = (b * 0.88f).roundToInt()
+                            r = (r * 0.86f).roundToInt()
+                            g = (g * 0.86f).roundToInt()
+                            b = (b * 0.86f).roundToInt()
                         }
                         out[row + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                     }
@@ -251,9 +267,14 @@ object DocumentEnhancer {
                         g = luma + (g - luma) * sat
                         b = luma + (b - luma) * sat
 
-                        val fr = applyBC(r.roundToInt().coerceIn(0, 255), brightShift + 6, contrast * 1.16f)
-                        val fg = applyBC(g.roundToInt().coerceIn(0, 255), brightShift + 6, contrast * 1.16f)
-                        val fb = applyBC(b.roundToInt().coerceIn(0, 255), brightShift + 6, contrast * 1.16f)
+                        var fr = applyBC(r.roundToInt().coerceIn(0, 255), brightShift + 6, contrast * 1.16f)
+                        var fg = applyBC(g.roundToInt().coerceIn(0, 255), brightShift + 6, contrast * 1.16f)
+                        var fb = applyBC(b.roundToInt().coerceIn(0, 255), brightShift + 6, contrast * 1.16f)
+                        if (fr >= 242 && fg >= 242 && fb >= 242 && isLowSaturation(r0, g0, b0, 28)) {
+                            fr = 255
+                            fg = 255
+                            fb = 255
+                        }
                         out[row + x] = (0xFF shl 24) or (fr shl 16) or (fg shl 8) or fb
                     }
                 }
@@ -274,7 +295,7 @@ object DocumentEnhancer {
                         val luma = (Color.red(c) * 77 + Color.green(c) * 150 + Color.blue(c) * 29) shr 8
                         val norm = (luma * 255f / bg).roundToInt().coerceIn(0, 255)
                         var v = applyBC(norm, brightShift + 8, contrast * 1.24f)
-                        if (v > 224) v = 255
+                        if (v > 220) v = 255
                         out[row + x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
                     }
                 }
@@ -299,8 +320,8 @@ object DocumentEnhancer {
                         val lo = (hi - 0.17f).coerceIn(0.45f, hi - 0.08f)
                         val v = when {
                             rel >= hi -> 255
-                            rel <= lo -> 18
-                            else -> (18 + ((rel - lo) / (hi - lo)) * 237f).roundToInt().coerceIn(0, 255)
+                            rel <= lo -> 16
+                            else -> (16 + ((rel - lo) / (hi - lo)) * 239f).roundToInt().coerceIn(0, 255)
                         }
                         out[row + x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
                     }
@@ -308,9 +329,71 @@ object DocumentEnhancer {
             }
         }
 
+        // Fast noise-gated text edge sharpening so downsampled camera text reads laser-crisp
+        val finalPixels = when (filter) {
+            ScanFilter.AUTO -> sharpenTextEdges(out, w, h, amount = 0.34f, threshold = 10)
+            ScanFilter.MAGIC_COLOR -> sharpenTextEdges(out, w, h, amount = 0.28f, threshold = 12)
+            ScanFilter.GRAYSCALE -> sharpenTextEdges(out, w, h, amount = 0.38f, threshold = 10)
+            ScanFilter.BW_SHARP -> out // already laser-ramped cleanly
+            ScanFilter.ORIGINAL -> sharpenTextEdges(out, w, h, amount = 0.22f, threshold = 12)
+        }
+
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        result.setPixels(out, 0, w, 0, 0, w, h)
+        result.setPixels(finalPixels, 0, w, 0, 0, w, h)
         return result
+    }
+
+    /**
+     * Lightweight adaptive unsharp mask using a 4-neighbor Laplacian kernel.
+     * Gated by [threshold] so clean white paper remains 100% noise-free (keeping JPEG tiny)
+     * while printed text and signatures become razor-sharp.
+     */
+    private fun sharpenTextEdges(
+        src: IntArray,
+        w: Int,
+        h: Int,
+        amount: Float,
+        threshold: Int,
+    ): IntArray {
+        if (w < 3 || h < 3 || amount <= 0f) return src
+        val dst = src.copyOf()
+        for (y in 1 until h - 1) {
+            val row = y * w
+            val up = row - w
+            val dn = row + w
+            for (x in 1 until w - 1) {
+                val idx = row + x
+                val c = src[idx]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                // Skip pure white paper background for speed & maximum compression
+                if (r == 255 && g == 255 && b == 255) continue
+
+                val cL = src[idx - 1]
+                val cR = src[idx + 1]
+                val cU = src[up + x]
+                val cD = src[dn + x]
+
+                val lC = (r * 77 + g * 150 + b * 29) shr 8
+                val lAvg = (
+                    (((cL shr 16) and 0xFF) * 77 + ((cL shr 8) and 0xFF) * 150 + (cL and 0xFF) * 29) +
+                        (((cR shr 16) and 0xFF) * 77 + ((cR shr 8) and 0xFF) * 150 + (cR and 0xFF) * 29) +
+                        (((cU shr 16) and 0xFF) * 77 + ((cU shr 8) and 0xFF) * 150 + (cU and 0xFF) * 29) +
+                        (((cD shr 16) and 0xFF) * 77 + ((cD shr 8) and 0xFF) * 150 + (cD and 0xFF) * 29)
+                    ) shr 10
+
+                val diff = lC - lAvg
+                if (kotlin.math.abs(diff) <= threshold) continue
+
+                val boost = (diff * amount).roundToInt()
+                val nr = (r + boost).coerceIn(0, 255)
+                val ng = (g + boost).coerceIn(0, 255)
+                val nb = (b + boost).coerceIn(0, 255)
+                dst[idx] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+        }
+        return dst
     }
 
     private fun isLowSaturation(r: Int, g: Int, b: Int, maxDelta: Int): Boolean {

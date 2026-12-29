@@ -26,6 +26,9 @@ interface ScannedDocumentDao {
     @Query("UPDATE scanned_documents SET folderName = :newFolder WHERE id = :id")
     suspend fun moveToFolder(id: String, newFolder: String)
 
+    @Query("UPDATE scanned_documents SET sentToWaAt = :timestamp, sentCount = sentCount + 1 WHERE id IN (:ids)")
+    suspend fun markSentToWa(ids: List<String>, timestamp: Long)
+
     @Query("DELETE FROM scanned_documents WHERE id = :id")
     suspend fun deleteById(id: String)
 }

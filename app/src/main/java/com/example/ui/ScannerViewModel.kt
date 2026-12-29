@@ -29,6 +29,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+data class ChecklistDocItem(
+    val docType: String,
+    val label: String,
+    val isComplete: Boolean,
+    val matchingDocId: String?,
+)
+
 data class FolderSummary(
     val name: String,
     val docCount: Int,
@@ -48,15 +55,26 @@ data class DraftSessionState(
 data class LibraryUiState(
     val documents: List<ScannedDocument> = emptyList(),
     val allDocumentsCount: Int = 0,
+    val unsentCount: Int = 0,
     val folders: List<FolderSummary> = emptyList(),
     val activeFolderName: String = "",
     val selectedFolderFilter: String? = null,
+    val checklistFolderName: String = "",
+    val checklistItems: List<ChecklistDocItem> = emptyList(),
     val searchQuery: String = "",
     val sortOption: SortOption = SortOption.NEWEST,
     val isGridView: Boolean = true,
     val totalRawBytes: Long = 0L,
     val totalPdfBytes: Long = 0L,
     val adminWhatsApp: String = "",
+)
+
+private val REQUIRED_CHECKLIST_DOCS = listOf(
+    "ktp" to "KTP",
+    "kk" to "KK",
+    "sk" to "SK",
+    "karip" to "Karip",
+    "npwp" to "NPWP",
 )
 
 class ScannerViewModel(
@@ -70,9 +88,13 @@ class ScannerViewModel(
     private val _selectedFolderFilter = MutableStateFlow<String?>(null)
     private val _draft = MutableStateFlow(DraftSessionState())
     private val _snackbarMessage = MutableStateFlow<String?>(null)
+    private val _pendingScanDocType = MutableStateFlow("karip")
+    private val _editingDocument = MutableStateFlow<ScannedDocument?>(null)
 
     val draftState: StateFlow<DraftSessionState> = _draft.asStateFlow()
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+    val pendingScanDocType: StateFlow<String> = _pendingScanDocType.asStateFlow()
+    val editingDocument: StateFlow<ScannedDocument?> = _editingDocument.asStateFlow()
 
     val settings: StateFlow<ScannerSettings> = preferences.settings.stateIn(
         scope = viewModelScope,
@@ -121,12 +143,39 @@ class ScannerViewModel(
             SortOption.SMALLEST -> filtered.sortedBy { it.pdfSizeBytes }
         }
 
+        val checklistFolder = (folderFilter ?: prefs.activeFolderName).trim()
+        val checklistItems = if (checklistFolder.isNotEmpty()) {
+            val folderDocs = docs.filter { it.folderName.equals(checklistFolder, ignoreCase = true) }
+            REQUIRED_CHECKLIST_DOCS.map { (key, label) ->
+                val match = folderDocs.firstOrNull { d ->
+                    val dt = d.docType.lowercase()
+                    val t = d.title.lowercase()
+                    dt == key ||
+                        t.endsWith("-$key") ||
+                        t.contains("-$key-") ||
+                        t == key ||
+                        Regex("\\b${Regex.escape(key)}\\b").containsMatchIn(t)
+                }
+                ChecklistDocItem(
+                    docType = key,
+                    label = label,
+                    isComplete = match != null,
+                    matchingDocId = match?.id,
+                )
+            }
+        } else {
+            emptyList()
+        }
+
         LibraryUiState(
             documents = sorted,
             allDocumentsCount = docs.size,
+            unsentCount = byFolder.count { it.sentToWaAt == 0L },
             folders = folders,
             activeFolderName = prefs.activeFolderName,
             selectedFolderFilter = folderFilter,
+            checklistFolderName = checklistFolder,
+            checklistItems = checklistItems,
             searchQuery = query,
             sortOption = sort,
             isGridView = grid,
@@ -177,8 +226,157 @@ class ScannerViewModel(
         _snackbarMessage.value = msg
     }
 
-    fun startFreshDraft() {
+    fun startFreshDraft(initialDocType: String = "karip") {
+        _editingDocument.value = null
+        _pendingScanDocType.value = initialDocType.ifBlank { "karip" }
         _draft.value = DraftSessionState()
+    }
+
+    fun setPendingScanDocType(docType: String) {
+        _pendingScanDocType.value = docType.trim().lowercase().ifEmpty { "karip" }
+    }
+
+    fun startEditingPdf(doc: ScannedDocument, onReady: () -> Unit) {
+        viewModelScope.launch {
+            _editingDocument.value = doc
+            _draft.value = DraftSessionState(
+                isBusy = true,
+                busyMessage = "Membuka halaman PDF…",
+            )
+            val result = runCatching { repository.extractPdfPagesToDrafts(doc) }
+            result.onSuccess { extracted ->
+                _draft.value = DraftSessionState(
+                    pages = extracted,
+                    activePageIndex = 0,
+                    isBusy = false,
+                    busyMessage = "",
+                )
+                onReady()
+            }.onFailure { err ->
+                _editingDocument.value = null
+                _draft.value = DraftSessionState()
+                _snackbarMessage.value = err.message ?: "Gagal membuka halaman PDF."
+            }
+        }
+    }
+
+    fun clearEditingPdf() {
+        val currentPages = _draft.value.pages
+        _editingDocument.value = null
+        _draft.value = DraftSessionState()
+        viewModelScope.launch(Dispatchers.IO) {
+            currentPages.forEach { p ->
+                runCatching {
+                    val f = File(p.originalPath)
+                    if (f.exists() && f.absolutePath.startsWith(repository.draftsDir.absolutePath)) {
+                        f.delete()
+                    }
+                }
+            }
+        }
+    }
+
+    fun moveDraftPage(fromIdx: Int, toIdx: Int) {
+        _draft.update { state ->
+            if (fromIdx !in state.pages.indices || toIdx !in state.pages.indices || fromIdx == toIdx) {
+                return@update state
+            }
+            val list = state.pages.toMutableList()
+            val item = list.removeAt(fromIdx)
+            list.add(toIdx, item)
+            state.copy(pages = list, activePageIndex = toIdx)
+        }
+    }
+
+    fun rotateDraftPageAt(index: Int) {
+        _draft.update { state ->
+            if (index !in state.pages.indices) return@update state
+            val list = state.pages.toMutableList()
+            list[index] = list[index].copy(rotationDegrees = (list[index].rotationDegrees + 90) % 360)
+            state.copy(pages = list)
+        }
+    }
+
+    fun saveEditedPdf(onSaved: (ScannedDocument) -> Unit) {
+        val doc = _editingDocument.value ?: return
+        val currentPages = _draft.value.pages
+        if (currentPages.isEmpty()) {
+            _snackbarMessage.value = "Minimal harus ada 1 halaman dalam PDF."
+            return
+        }
+        viewModelScope.launch {
+            _draft.update { it.copy(isBusy = true, busyMessage = "Menyimpan perubahan PDF…") }
+            val result = runCatching {
+                repository.replaceDocumentPages(
+                    doc = doc,
+                    pages = currentPages,
+                    paperSize = PaperSize.fromId(doc.paperSizeId),
+                    quality = PdfQuality.fromId(doc.qualityId),
+                    saveCopyToDownloads = settings.value.autoSaveToDownloads,
+                )
+            }
+            result.onSuccess { updated ->
+                _editingDocument.value = null
+                _draft.value = DraftSessionState()
+                _snackbarMessage.value = "PDF diperbarui (${updated.pageCount} halaman)."
+                onSaved(updated)
+            }.onFailure { err ->
+                _draft.update { it.copy(isBusy = false, busyMessage = "") }
+                _snackbarMessage.value = err.message ?: "Gagal menyimpan perubahan PDF."
+            }
+        }
+    }
+
+    fun markSentToWhatsApp(docs: List<ScannedDocument>) {
+        val ids = docs.map { it.id }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            repository.markDocumentsSentToWa(ids)
+        }
+    }
+
+    fun exportMergedIdCard(
+        frontFile: File?,
+        backFile: File?,
+        folderName: String,
+        cardType: String,
+        filter: ScanFilter,
+        quality: PdfQuality,
+        saveCopyToDownloads: Boolean,
+        onSaved: (ScannedDocument) -> Unit,
+    ) {
+        if (frontFile == null && backFile == null) {
+            _snackbarMessage.value = "Foto minimal sisi depan atau belakang."
+            return
+        }
+        val cleanFolder = folderName.trim()
+        viewModelScope.launch {
+            _draft.update {
+                it.copy(isBusy = true, busyMessage = "Menggabungkan kartu ke 1 halaman A4…")
+            }
+            val result = runCatching {
+                val doc = repository.saveMergedIdCardPdf(
+                    frontFile = frontFile,
+                    backFile = backFile,
+                    folderName = cleanFolder,
+                    cardType = cardType,
+                    filter = filter,
+                    quality = quality,
+                    saveCopyToDownloads = saveCopyToDownloads,
+                )
+                if (cleanFolder.isNotEmpty()) {
+                    preferences.setActiveFolder(cleanFolder)
+                }
+                doc
+            }
+            result.onSuccess { doc ->
+                _draft.update { it.copy(isBusy = false, busyMessage = "") }
+                onSaved(doc)
+            }.onFailure { err ->
+                _draft.update { it.copy(isBusy = false, busyMessage = "") }
+                _snackbarMessage.value = err.message ?: "Gagal menggabungkan kartu."
+            }
+        }
     }
 
     fun selectDraftPage(index: Int) {
@@ -407,6 +605,7 @@ class ScannerViewModel(
             }
             result.onSuccess { doc ->
                 _draft.value = DraftSessionState()
+                _pendingScanDocType.value = "karip"
                 onSaved(doc)
             }.onFailure { err ->
                 _draft.update { it.copy(isBusy = false, busyMessage = "") }

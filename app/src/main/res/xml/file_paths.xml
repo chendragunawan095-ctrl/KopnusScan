@@ -6,4 +6,7 @@
     <cache-path
         name="shared_cache"
         path="exports/" />
+    <cache-path
+        name="draft_cache"
+        path="draft_pages/" />
 </paths>
